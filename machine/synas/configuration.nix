@@ -53,6 +53,14 @@ in {
   # Use custom kernel built with exact .config from ./kernel-custom.nix
   boot.kernelPackages = import ./kernel-custom.nix { inherit pkgs; };
 
+  # Kernel has no module support: aggregateModules fails on an empty list
+  nixpkgs.overlays = [
+    (final: prev: {
+      aggregateModules = _: lib.makeOverridable
+        ({ name ? "kernel-modules" }: final.runCommand name { } "mkdir -p $out") { };
+    })
+  ];
+
   # Disable kernel modules completely
   boot.initrd.enable = false;
   boot.postBootCommands = lib.mkForce "";
