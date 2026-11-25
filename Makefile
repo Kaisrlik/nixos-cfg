@@ -23,3 +23,5 @@ monika:
 
 synas:
 	nix build .#nixosConfigurations.$@.config.system.build.ext4Image -o result-synas-img
+	nix build .#nixosConfigurations.$@.config.system.build.bootFiles -o result-synas-boot
+	# nixos-rebuild switch --target-host synas

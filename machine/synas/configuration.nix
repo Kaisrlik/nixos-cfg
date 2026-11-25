@@ -58,11 +58,28 @@ in {
     (final: prev: {
       aggregateModules = _: lib.makeOverridable
         ({ name ? "kernel-modules" }: final.runCommand name { } "mkdir -p $out") { };
+      # Same for the initrd: closure of an empty module set still needs $out/lib
+      makeModulesClosure = _: final.runCommand "modules-closure-empty" { } "mkdir -p $out/lib";
     })
   ];
 
   # Disable kernel modules completely
-  boot.initrd.enable = false;
+  boot.initrd.enable = true;
+  boot.initrd.compressor = "xz";
+  boot.initrd.compressorArgs = [ "-9" "--check=crc32" ];
+  # Existing (legacy) grub reads /bzImage and /initrd from the FAT32 partition
+  # (hd0,1) and boots init=/nix/var/nix/profiles/system/init.
+  # Refresh both files on every switch.
+  boot.loader.external = {
+    enable = true;
+    installHook = toString (pkgs.writeShellScript "install-kernel" ''
+      set -e
+      ${pkgs.util-linux}/bin/mountpoint -q /boot || { echo "/boot (FAT32) not mounted" >&2; exit 1; }
+      cp $1/kernel /boot/bzImage.new && mv -f /boot/bzImage.new /boot/bzImage
+      cp $1/initrd /boot/initrd.new && mv -f /boot/initrd.new /boot/initrd
+      sync
+    '');
+  };
   boot.postBootCommands = lib.mkForce "";
   boot.initrd.includeDefaultModules = false;
   boot.initrd.availableKernelModules = lib.mkForce [];
@@ -143,11 +160,19 @@ in {
       # Create init symlink for easy booting
       ln -s ${config.system.build.toplevel}/init ./files/init
 
-      # Add custom kernel bzImage to /boot (built with exact .config)
-      mkdir -p ./files/boot
-      cp ${config.boot.kernelPackages.kernel}/bzImage ./files/boot/bzImage
+      # System profile, referenced by init= on the kernel command line
+      mkdir -p ./files/nix/var/nix/profiles
+      ln -s ${config.system.build.toplevel} ./files/nix/var/nix/profiles/system-1-link
+      ln -s system-1-link ./files/nix/var/nix/profiles/system
     '';
   };
+
+  # Files for the FAT32 boot partition read by grub
+  system.build.bootFiles = pkgs.runCommand "synas-boot-files" { } ''
+    mkdir -p $out
+    cp ${config.system.build.toplevel}/kernel $out/bzImage
+    cp ${config.system.build.toplevel}/initrd $out/initrd
+  '';
 
   system.stateVersion = "24.11";
 }
