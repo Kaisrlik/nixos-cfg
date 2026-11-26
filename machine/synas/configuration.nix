@@ -25,8 +25,12 @@ in {
 
   time.timeZone = "UTC";
 
+
   users.users.root = {
     initialPassword = "root";
+    openssh.authorizedKeys.keys = [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG1k9puUXIpTNpb+59tZedKnWRuUs/laEAiLR8nWrA1O jkaisrli@jkaisrli-DESK"
+    ];
   };
 
   # Disable bootloader for rootfs build
@@ -94,7 +98,7 @@ in {
     hostName = "synas";
     firewall = {
       enable = true;
-      allowedTCPPorts = [ 22 ];
+      allowedTCPPorts = [ 22 2049 ];
     };
   };
 
@@ -111,12 +115,80 @@ in {
     htop
     pciutils
     rsync
+    smartmontools
+    hdparm
+    lm_sensors
+    ethtool
   ];
+
+  # Data disk: ext4 on a labeled partition (mkfs.ext4 -L data <dev>).
+  # nofail: do not block boot when the disk is missing.
+  fileSystems."/srv/data" = {
+    device = "/dev/disk/by-label/data";
+    fsType = "ext4";
+    options = [ "noatime" "nofail" ];
+  };
+
+  users.groups.nas = { };
+
+  services.samba = {
+    enable = true;
+    openFirewall = true;
+    settings = {
+      global = {
+        "server min protocol" = "SMB2";
+        security = "user";
+        "map to guest" = "never";
+      };
+      data = {
+        path = "/srv/data";
+        "read only" = "no";
+        "valid users" = "@nas";
+        "create mask" = "0660";
+        "directory mask" = "0770";
+      };
+    };
+  };
+  services.samba-wsdd = {
+    enable = true;
+    openFirewall = true;
+  };
+
+  # NFSv4 only (single TCP port 2049). Adjust the subnet to your LAN.
+  services.nfs.server = {
+    enable = true;
+    exports = ''
+      /srv/data 192.168.0.0/24(rw,sync,no_subtree_check,root_squash)
+    '';
+  };
+  services.nfs.settings.nfsd = {
+    vers2 = false;
+    vers3 = false;
+    vers4 = true;
+  };
+
+  services.smartd = {
+    enable = true;
+    autodetect = true;
+  };
+
+  # Spin down idle disks after 1 hour (bay1..bay4 from the udev rules above)
+  systemd.services.disk-spindown = {
+    description = "Set disk standby timeout";
+    wantedBy = [ "multi-user.target" "post-resume.target" ];
+    after = [ "systemd-udev-settle.service" "post-resume.target" ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      for d in /dev/bay1 /dev/bay2 /dev/bay3 /dev/bay4; do
+        [ -e $d ] && ${pkgs.hdparm}/bin/hdparm -S 242 $d || true
+      done
+    '';
+  };
 
   services.openssh = {
     enable = true;
     settings = {
-      PermitRootLogin = "yes";
+      PermitRootLogin = "prohibit-password";
     };
   };
 
@@ -127,6 +199,9 @@ in {
     shell = pkgs.zsh;
     extraGroups = [ "wheel" ];
     initialPassword = "synas";
+    openssh.authorizedKeys.keys = [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG1k9puUXIpTNpb+59tZedKnWRuUs/laEAiLR8nWrA1O jkaisrli@jkaisrli-DESK"
+    ];
   };
 
   nix.settings.trusted-users = [ "${username}" ];
